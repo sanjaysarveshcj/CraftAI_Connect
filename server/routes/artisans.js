@@ -277,9 +277,17 @@ router.get('/nearby', async (req, res) => {
 // @access  Public
 router.get('/:id', async (req, res) => {
   try {
-    const artisan = await Artisan.findOne({ 
+    // Validate ObjectId format
+    if (!require('mongoose').Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid artisan ID format'
+      });
+    }
+
+    const artisan = await Artisan.findOne({
       _id: req.params.id,
-      'availability.isActive': true 
+      'availability.isActive': true
     })
       .populate('user', 'name profile.avatar profile.phone')
       .lean();

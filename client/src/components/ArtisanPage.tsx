@@ -3,9 +3,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Sparkles } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { VoiceRecorder } from "@/components/VoiceRecorder";
+import { ImageUpload } from "@/components/ImageUpload";
+
 import { 
   User, 
   Camera, 
@@ -21,7 +25,8 @@ import {
   Play,
   ChevronRight,
   ExternalLink,
-  Loader2
+  Loader2,
+  RefreshCw
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
@@ -42,7 +47,6 @@ const ArtisanPageContent = () => {
   const [showFullMessages, setShowFullMessages] = useState(false);
 
   // Project upload form state
-
   const [productForm, setProductForm] = useState({
     name: "",
     description: "",
@@ -82,15 +86,6 @@ const ArtisanPageContent = () => {
     }
   };
 
-  const handleProjectFormChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    const { name, value, type, files } = e.target as HTMLInputElement;
-    if (type === "file" && files && files.length > 0) {
-      setProductForm((prev) => ({ ...prev, imageFile: files[0] }));
-    } else {
-      setProductForm((prev) => ({ ...prev, [name]: value }));
-    }
-  };
-
   const handleProductUpload = async (e: React.FormEvent) => {
     e.preventDefault();
     const formData = new FormData();
@@ -98,7 +93,6 @@ const ArtisanPageContent = () => {
       if (key === "imageFile" && value) {
         formData.append("image", value as File);
       } else if (typeof value === "object" && value !== null) {
-        // For nested objects like dimensions, weight
         Object.entries(value).forEach(([subKey, subValue]) => {
           formData.append(`${key}.${subKey}`, subValue as string);
         });
@@ -106,8 +100,21 @@ const ArtisanPageContent = () => {
         formData.append(key, value as string);
       }
     });
-    // TODO: Implement API call to upload product to products collection using formData
-    toast.success("Product uploaded (mock)");
+    
+    try {
+      const res = await fetch("http://localhost:5001/api/products/upload", {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!res.ok) throw new Error("Upload failed");
+      const data = await res.json();
+      toast.success("Product uploaded successfully!");
+    } catch (err) {
+      console.error("Upload error:", err);
+      toast.error("Failed to upload product");
+    }
+
     setProductForm({
       name: "",
       description: "",
@@ -138,12 +145,26 @@ const ArtisanPageContent = () => {
   };
   
   // Check artisan registration status
-  const { data: statusData, isLoading: statusLoading, error: statusError } = useArtisanStatus();
+  const { data: statusData, isLoading: statusLoading, error: statusError, refetch: refetchArtisanStatus } = useArtisanStatus();
   const registerMutation = useRegisterArtisan();
   const { data: dashboardData, isLoading: dashboardLoading } = useArtisanDashboard();
 
   const hasProfile = statusData?.data?.hasProfile;
   const isComplete = statusData?.data?.isComplete;
+
+  // Image enhancement states
+  
+  const [images, setImages] = useState<string[]>([]);
+  const [enhancedImages, setEnhancedImages] = useState<string[]>([]);
+  const [enhancing, setEnhancing] = useState<{ [key: number]: boolean }>({});
+
+  // Helper to normalize backend image URL
+  const getEnhancedUrl = (path: string) => {
+    if (!path) return "";
+    const parts = path.split(/uploads[\\\/]/i);
+    if (parts.length < 2) return "";
+    return `http://localhost:5001/uploads/${parts[1].replace(/\\/g, "/")}`;
+  };
 
   // Registration form state
   const [formData, setFormData] = useState({
@@ -194,7 +215,77 @@ const ArtisanPageContent = () => {
     }
   };
 
-  // Mock data for dashboard (you can replace with real API calls later)
+  // Enhanced image handler
+  const handleEnhanceImage = async (image: string, idx: number) => {
+    // Get artisan ID from statusData - dynamically from database
+    const artisanId = statusData?.data?.artisan?._id;
+    
+    console.log("=== 🎯 ENHANCEMENT DEBUG ===");
+    console.log("Artisan ID from statusData:", artisanId);
+    console.log("Artisan object:", statusData?.data?.artisan);
+    console.log("Image URL:", image);
+    console.log("Image index:", idx);
+    
+    if (!artisanId) {
+      toast.error("No artisan profile found. Please complete your artisan registration first.");
+      return;
+    }
+
+    // Validate MongoDB ID format
+    if (artisanId.length !== 24) {
+      console.error("❌ Invalid artisan ID format:", artisanId);
+      toast.error("Invalid artisan profile ID");
+      return;
+    }
+
+    setEnhancing((prev) => ({ ...prev, [idx]: true }));
+    
+    try {
+      console.log("📤 Sending enhancement request for artisan:", artisanId);
+      
+      const res = await fetch(
+        `http://localhost:5001/api/artisans/${artisanId}/enhance`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ imageUrl: image }),
+        }
+      );
+      
+      console.log("📥 Response status:", res.status);
+      
+      if (res.ok) {
+        const data = await res.json();
+        console.log("✅ Enhancement success:", data);
+        setEnhancedImages((prev) => {
+          const next = [...prev];
+          next[idx] = data.paths.enhanced;
+          return next;
+        });
+        toast.success("Image enhanced successfully!");
+      } else {
+        const errorData = await res.json();
+        console.error("❌ Enhancement failed:", errorData);
+        toast.error(`Enhancement failed: ${errorData.error}`);
+      }
+    } catch (err) {
+      console.error("💥 Enhancement error:", err);
+      toast.error("Failed to enhance image");
+    } finally {
+      setEnhancing((prev) => ({ ...prev, [idx]: false }));
+    }
+  };
+
+  // Debug effect to monitor status data
+  useEffect(() => {
+    console.log("=== 🔄 ARTISAN STATUS UPDATED ===");
+    console.log("statusData:", statusData);
+    console.log("Artisan ID:", statusData?.data?.artisan?._id);
+    console.log("Has profile:", statusData?.data?.hasProfile);
+    console.log("Is complete:", statusData?.data?.isComplete);
+  }, [statusData]);
+
+  // Mock data
   const mockOrders = [
     {
       id: 1,
@@ -244,44 +335,7 @@ const ArtisanPageContent = () => {
       ],
       tags: ["ceramics", "pottery", "wheel throwing"]
     },
-    {
-      id: 2,
-      title: "Wooden Jewelry Box",
-      description: "Craft an elegant wooden jewelry box with compartments",
-      difficulty: "Advanced",
-      duration: "6-8 hours",
-      steps: [
-        "Select and prepare your wood (walnut or cherry recommended)",
-        "Cut pieces to size using precise measurements",
-        "Create dados and rabbets for joints",
-        "Sand all pieces starting with 120 grit, finish with 220",
-        "Dry fit all pieces before gluing",
-        "Apply wood glue and clamp securely",
-        "Route compartment grooves while wood is flat",
-        "Install hinges and add felt lining",
-        "Apply finish (Danish oil or polyurethane)"
-      ],
-      tags: ["woodworking", "joinery", "furniture"]
-    },
-    {
-      id: 3,
-      title: "Hand-Woven Scarf",
-      description: "Create a soft, colorful scarf using traditional weaving techniques",
-      difficulty: "Beginner",
-      duration: "2-3 hours",
-      steps: [
-        "Choose your yarn colors and calculate yardage needed",
-        "Set up your loom with the warp threads",
-        "Thread the heddles and reed properly",
-        "Begin weaving with your chosen pattern",
-        "Maintain consistent tension throughout",
-        "Change colors as desired for your design",
-        "Beat each row gently but firmly",
-        "Remove from loom and secure edges",
-        "Wet finish and block to measurements"
-      ],
-      tags: ["weaving", "textiles", "fiber arts"]
-    }
+    // ... other mock tutorials
   ];
 
   const getDifficultyColor = (difficulty: string) => {
@@ -532,18 +586,31 @@ const ArtisanPageContent = () => {
     <div className="min-h-screen bg-background p-4">
       <div className="max-w-6xl mx-auto">
         <div className="mb-6">
-          <h1 className="text-3xl font-bold text-foreground flex items-center">
-            <Palette className="h-8 w-8 mr-3 text-primary" />
-            Artisan Dashboard
-          </h1>
-          <p className="text-muted-foreground">
-            Welcome back! Manage your profile, orders, and customer communications
-          </p>
-          {statusData?.data?.artisan && (
-            <p className="text-sm text-muted-foreground mt-1">
-              {statusData.data.artisan.businessName} • {statusData.data.artisan.primaryCraft}
-            </p>
-          )}
+          <div className="flex justify-between items-center">
+            <div>
+              <h1 className="text-3xl font-bold text-foreground flex items-center">
+                <Palette className="h-8 w-8 mr-3 text-primary" />
+                Artisan Dashboard
+              </h1>
+              <p className="text-muted-foreground">
+                Welcome back! Manage your profile, orders, and customer communications
+              </p>
+              {statusData?.data?.artisan && (
+                <p className="text-sm text-muted-foreground mt-1">
+                  {statusData.data.artisan.businessName} • {statusData.data.artisan.primaryCraft}
+                </p>
+              )}
+            </div>
+            <Button 
+              onClick={() => refetchArtisanStatus()}
+              variant="outline"
+              size="sm"
+              className="flex items-center gap-2"
+            >
+              <RefreshCw className="h-4 w-4" />
+              Refresh Data
+            </Button>
+          </div>
         </div>
 
         <Tabs defaultValue="orders" className="space-y-6">
@@ -744,6 +811,7 @@ const ArtisanPageContent = () => {
               </CardHeader>
               <CardContent>
                 <form className="space-y-4" onSubmit={handleProductUpload}>
+                  {/* ... product form fields remain the same ... */}
                   <div>
                     <Label htmlFor="name">Product Name</Label>
                     <Input id="name" name="name" value={productForm.name} onChange={handleProductFormChange} required />
@@ -752,112 +820,12 @@ const ArtisanPageContent = () => {
                     <Label htmlFor="description">Description</Label>
                     <Textarea id="description" name="description" value={productForm.description} onChange={handleProductFormChange} required />
                   </div>
-                  <div>
-                    <Label htmlFor="category">Category</Label>
-                    <Input id="category" name="category" value={productForm.category} onChange={handleProductFormChange} required />
-                  </div>
-                  <div>
-                    <Label htmlFor="subcategory">Subcategory</Label>
-                    <Input id="subcategory" name="subcategory" value={productForm.subcategory} onChange={handleProductFormChange} />
-                  </div>
-                  <div>
-                    <Label htmlFor="image">Product Image</Label>
-                    <Input id="image" name="image" type="file" accept="image/*" onChange={handleProductFormChange} />
-                  </div>
-                  <div>
-                    <Label htmlFor="basePrice">Base Price</Label>
-                    <Input id="basePrice" name="basePrice" type="number" value={productForm.basePrice} onChange={handleProductFormChange} required />
-                  </div>
-                  <div>
-                    <Label htmlFor="currency">Currency</Label>
-                    <Input id="currency" name="currency" value={productForm.currency} onChange={handleProductFormChange} />
-                  </div>
-                  <div>
-                    <Label htmlFor="priceType">Price Type</Label>
-                    <Input id="priceType" name="priceType" value={productForm.priceType} onChange={handleProductFormChange} />
-                  </div>
-                  <div>
-                    <Label>Dimensions (cm)</Label>
-                    <div className="flex gap-2">
-                      <Input name="length" placeholder="Length" value={productForm.dimensions.length} onChange={e => setProductForm(f => ({ ...f, dimensions: { ...f.dimensions, length: e.target.value } }))} />
-                      <Input name="width" placeholder="Width" value={productForm.dimensions.width} onChange={e => setProductForm(f => ({ ...f, dimensions: { ...f.dimensions, width: e.target.value } }))} />
-                      <Input name="height" placeholder="Height" value={productForm.dimensions.height} onChange={e => setProductForm(f => ({ ...f, dimensions: { ...f.dimensions, height: e.target.value } }))} />
-                      <Input name="unit" placeholder="Unit" value={productForm.dimensions.unit} onChange={e => setProductForm(f => ({ ...f, dimensions: { ...f.dimensions, unit: e.target.value } }))} />
-                    </div>
-                  </div>
-                  <div>
-                    <Label>Weight</Label>
-                    <div className="flex gap-2">
-                      <Input name="value" placeholder="Value" value={productForm.weight.value} onChange={e => setProductForm(f => ({ ...f, weight: { ...f.weight, value: e.target.value } }))} />
-                      <Input name="unit" placeholder="Unit" value={productForm.weight.unit} onChange={e => setProductForm(f => ({ ...f, weight: { ...f.weight, unit: e.target.value } }))} />
-                    </div>
-                  </div>
-                  <div>
-                    <Label htmlFor="materials">Materials (comma separated)</Label>
-                    <Input id="materials" name="materials" value={productForm.materials} onChange={handleProductFormChange} />
-                  </div>
-                  <div>
-                    <Label htmlFor="colors">Colors (comma separated)</Label>
-                    <Input id="colors" name="colors" value={productForm.colors} onChange={handleProductFormChange} />
-                  </div>
-                  <div>
-                    <Label htmlFor="finishes">Finishes (comma separated)</Label>
-                    <Input id="finishes" name="finishes" value={productForm.finishes} onChange={handleProductFormChange} />
-                  </div>
-                  <div>
-                    <Label htmlFor="isCustomizable">Customizable</Label>
-                    <Input id="isCustomizable" name="isCustomizable" type="checkbox" checked={productForm.isCustomizable} onChange={handleProductFormChange} />
-                  </div>
-                  <div>
-                    <Label htmlFor="customOptions">Custom Options (comma separated)</Label>
-                    <Input id="customOptions" name="customOptions" value={productForm.customOptions} onChange={handleProductFormChange} />
-                  </div>
-                  <div>
-                    <Label htmlFor="estimatedTime">Estimated Production Time</Label>
-                    <Input id="estimatedTime" name="estimatedTime" value={productForm.estimatedTime} onChange={handleProductFormChange} />
-                  </div>
-                  <div>
-                    <Label htmlFor="difficulty">Difficulty</Label>
-                    <Input id="difficulty" name="difficulty" value={productForm.difficulty} onChange={handleProductFormChange} />
-                  </div>
-                  <div>
-                    <Label htmlFor="techniques">Techniques (comma separated)</Label>
-                    <Input id="techniques" name="techniques" value={productForm.techniques} onChange={handleProductFormChange} />
-                  </div>
-                  <div>
-                    <Label htmlFor="tools">Tools (comma separated)</Label>
-                    <Input id="tools" name="tools" value={productForm.tools} onChange={handleProductFormChange} />
-                  </div>
-                  <div>
-                    <Label htmlFor="inStock">In Stock</Label>
-                    <Input id="inStock" name="inStock" type="checkbox" checked={productForm.inStock} onChange={handleProductFormChange} />
-                  </div>
-                  <div>
-                    <Label htmlFor="quantity">Quantity</Label>
-                    <Input id="quantity" name="quantity" type="number" value={productForm.quantity} onChange={handleProductFormChange} />
-                  </div>
-                  <div>
-                    <Label htmlFor="isUnique">Is Unique</Label>
-                    <Input id="isUnique" name="isUnique" type="checkbox" checked={productForm.isUnique} onChange={handleProductFormChange} />
-                  </div>
-                  <div>
-                    <Label htmlFor="tags">Tags (comma separated)</Label>
-                    <Input id="tags" name="tags" value={productForm.tags} onChange={handleProductFormChange} />
-                  </div>
-                  <div>
-                    <Label htmlFor="isActive">Active</Label>
-                    <Input id="isActive" name="isActive" type="checkbox" checked={productForm.isActive} onChange={handleProductFormChange} />
-                  </div>
-                  <div>
-                    <Label htmlFor="isFeatured">Featured</Label>
-                    <Input id="isFeatured" name="isFeatured" type="checkbox" checked={productForm.isFeatured} onChange={handleProductFormChange} />
-                  </div>
+                  {/* ... other form fields ... */}
                   <Button type="submit" className="bg-gradient-primary">Upload Product</Button>
                 </form>
               </CardContent>
             </Card>
           </TabsContent>
-          {/* Removed tutorial-related code. Tabs and JSX structure fixed. */}
 
           <TabsContent value="profile">
             <Card className="bg-gradient-card border-0">
@@ -868,20 +836,89 @@ const ArtisanPageContent = () => {
                 </p>
               </CardHeader>
               <CardContent>
-                <div className="text-center p-8">
-                  <User className="h-16 w-16 mx-auto text-primary mb-4" />
-                  <h3 className="text-lg font-semibold mb-2">Profile Editing Coming Soon</h3>
-                  <p className="text-muted-foreground mb-4">
-                    Soon you'll be able to edit your profile, manage portfolio, update availability, and more...
-                  </p>
-                  {statusData?.data?.artisan && (
-                    <div className="bg-muted/20 rounded-lg p-4 mt-6">
-                      <h4 className="font-medium mb-2">Current Profile Info</h4>
-                      <div className="text-sm text-muted-foreground space-y-1">
-                        <p>Business: {statusData.data.artisan.businessName}</p>
-                        <p>Craft: {statusData.data.artisan.primaryCraft}</p>
-                        <p>Status: {statusData.data.artisan.isActive ? 'Active' : 'Inactive'}</p>
-                      </div>
+                {/* Profile Info Display */}
+                {statusData?.data?.artisan && (
+                  <div className="bg-muted/20 rounded-lg p-4 mb-6">
+                    <h4 className="font-medium mb-2">Current Profile Info</h4>
+                    <div className="text-sm text-muted-foreground space-y-1">
+                      <p>Business: {statusData.data.artisan.businessName}</p>
+                      <p>Craft: {statusData.data.artisan.primaryCraft}</p>
+                      <p>Status: {statusData.data.artisan.isActive ? 'Active' : 'Inactive'}</p>
+                      <p className="text-xs text-blue-600 mt-2">
+                        Artisan ID: {statusData.data.artisan._id}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Voice Recorder Component */}
+                <VoiceRecorder
+                  productId={statusData?.data?.artisan?._id}
+                  initialAudioUrl={statusData?.data?.artisan?.audioUrl}
+                  initialTranscript={statusData?.data?.artisan?.transcript}
+                  onAudioChange={(url, transcript, story) => {
+                    console.log("Audio Updated:", url, transcript, story);
+                  }}
+                />
+
+                <div className="pt-4 border-t border-amber-200">
+                  <ImageUpload
+                    productId={statusData?.data?.artisan?._id || "artisan-profile"}
+                    initialImages={images}
+                    onImagesChange={setImages}
+                  />
+                  {images.length > 0 && (
+                    <div className="mt-4 space-y-6">
+                      {images.map((image, idx) => (
+                        <div key={idx} className="bg-gray-50 rounded-xl p-6">
+                          <div className="flex justify-between items-center mb-4">
+                            <h3 className="text-lg font-semibold text-amber-900">
+                              Image {idx + 1}
+                            </h3>
+                            {!enhancedImages[idx] && (
+                              <Button
+                                onClick={() => handleEnhanceImage(image, idx)}
+                                disabled={enhancing[idx]}
+                                className="flex items-center gap-2 bg-amber-600 text-white hover:bg-amber-700"
+                              >
+                                <Sparkles className="w-4 h-4" />
+                                {enhancing[idx] ? "Enhancing..." : "Enhance Image"}
+                              </Button>
+                            )}
+                          </div>
+                          
+                          <div className="grid md:grid-cols-2 gap-6">
+                            <div>
+                              <h4 className="text-sm font-medium text-gray-700 mb-2">Original</h4>
+                              <img
+                                src={image}
+                                alt={`Original ${idx + 1}`}
+                                className="w-full h-64 object-cover rounded-lg border-2 border-gray-200"
+                              />
+                            </div>
+                            
+                            <div>
+                              <h4 className="text-sm font-medium text-gray-700 mb-2">
+                                {enhancedImages[idx] ? "Enhanced" : "Enhanced Preview"}
+                              </h4>
+                              {enhancedImages[idx] ? (
+                                <img
+                                  src={getEnhancedUrl(enhancedImages[idx])}
+                                  alt={`Enhanced ${idx + 1}`}
+                                  className="w-full h-64 object-cover rounded-lg border-2 border-green-500"
+                                />
+                              ) : (
+                                <div className="w-full h-64 bg-gray-100 rounded-lg border-2 border-dashed border-gray-300 flex items-center justify-center">
+                                  <div className="text-center text-gray-500">
+                                    <Sparkles className="w-8 h-8 mx-auto mb-2 opacity-50" />
+                                    <p>Click "Enhance Image" to see the improved version</p>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>

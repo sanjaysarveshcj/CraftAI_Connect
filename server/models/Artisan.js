@@ -52,7 +52,10 @@ const artisanSchema = new mongoose.Schema({
     category: String,
     price: Number,
     completionTime: String,
-    tags: [String]
+    tags: [String],
+    original: String,
+    enhanced: String,
+    created_at: { type: Date, default: Date.now }
   }],
   pricing: {
     hourlyRate: Number,
